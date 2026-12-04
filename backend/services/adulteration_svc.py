@@ -85,6 +85,32 @@ def search_keyword(kw: str) -> list[dict[str, Any]]:
     return [r for r in rows if kw in "|".join(str(v) for v in r.values())]
 
 
+def list_rejected(limit: int = 200) -> list[dict[str, Any]]:
+    """退蜜色谱裁片集合：闸口与标签激光台据此拦封，与未清/可疑开筛分开。"""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM adulteration_screen WHERE status='退蜜' ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def rejected_shift_set() -> set[str]:
+    return {r["shift_no"] for r in list_rejected(500)}
+
+
+def get_by_shift(shift_no: str) -> dict[str, Any] | None:
+    """色谱详情按班次读档：退蜜批读到的是退蜜档，而非可疑/未清档。"""
+    if not shift_no:
+        return None
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM adulteration_screen WHERE shift_no=? ORDER BY id DESC LIMIT 1",
+            (shift_no,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
 def summarize() -> dict[str, Any]:
     rows = list_items(500)
     by: dict[str, int] = {}

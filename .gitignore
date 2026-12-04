@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 本地运行/测试数据
+.runtest/
+.testdata/
+.testdata2/
+.testdata_f09/
+*.sqlite3

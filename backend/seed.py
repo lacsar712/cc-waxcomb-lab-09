@@ -16,6 +16,7 @@ def seed_data() -> None:
             ("HV-江岸04", "江岸台", 26, "正式", "高封盖"),
             ("HV-松岗05", "松岗岭", 18, "正式", "春摇"),
             ("HV-石径06", "石径坞", 21, "草稿", "样例阻断"),
+            ("HV-勐腊04", "勐腊林", 23, "正式", "退蜜样例群"),
         ]
         for no, yard, frames, st, note in hives:
             conn.execute(
@@ -27,6 +28,7 @@ def seed_data() -> None:
             ("SH-江岸04", "HV-江岸04", 41.0, "采蜜中"),
             ("SH-松岗05", "HV-松岗05", 40.5, "待开"),
             ("SH-茶花03", "HV-茶花03", 39.0, "待开"),
+            ("SH-勐腊-04", "HV-勐腊04", 41.5, "已收工"),
         ]
         for sno, hno, tb, st in shifts:
             conn.execute(
@@ -76,6 +78,31 @@ def seed_data() -> None:
         conn.execute(
             "INSERT INTO label_seal(label_no, fill_no, batch_code, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
             ("LB-02", "FL-01", "WX-DRAFT", "草稿", "seed", "seed", ts, ts),
+        )
+        # SH-勐腊-04：色谱裁片已裁退蜜，全链齐套唯独退蜜禁封标签（草稿标签待压，须被闸口红下）
+        conn.execute(
+            "INSERT INTO comb_sample(sample_no, shift_no, cells_pct, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            ("CB-04", "SH-勐腊-04", 82.0, "已抽", "seed", "seed", ts, ts),
+        )
+        conn.execute(
+            "INSERT INTO extract_batch(extract_no, shift_no, kg, gap_hours, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            ("EX-04", "SH-勐腊-04", 96.0, 84.0, "已落桶", "seed", "seed", ts, ts),
+        )
+        conn.execute(
+            "INSERT INTO moisture_refract(refract_no, shift_no, brix, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            ("MR-04", "SH-勐腊-04", 17.8, "已测", "seed", "seed", ts, ts),
+        )
+        conn.execute(
+            "INSERT INTO adulteration_screen(screen_no, shift_no, flag, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            ("AD-04", "SH-勐腊-04", "退蜜", "退蜜", "色谱裁片裁退，禁封标签", "seed", ts, ts),
+        )
+        conn.execute(
+            "INSERT INTO fill_batch(fill_no, shift_no, liters, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            ("FL-04", "SH-勐腊-04", 430.0, "已完成", "退蜜批", "seed", ts, ts),
+        )
+        conn.execute(
+            "INSERT INTO label_seal(label_no, fill_no, batch_code, status, note, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            ("LB-04", "FL-04", "WX2026-04", "草稿", "退蜜批待压封签", "seed", ts, ts),
         )
         conn.commit()
 

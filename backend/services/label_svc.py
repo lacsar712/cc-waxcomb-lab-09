@@ -10,7 +10,113 @@ from db import audit, connect, now_iso
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute("SELECT * FROM label_seal ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    return [dict(r) for r in rows]
+    items = [dict(r) for r in rows]
+    _attach_seal_flags(items)
+    return items
+
+
+def _attach_seal_flags(items: list[dict[str, Any]]) -> None:
+    """列表拒因角标：封存闸口红因随标签行带出（只读拼装，不改写口）。"""
+    if not items:
+        return
+    from services import hive_gate
+
+    shifts: dict[str, str] = {}
+    with connect() as conn:
+        for r in conn.execute(
+            "SELECT fill_no, shift_no FROM fill_batch"
+        ).fetchall():
+            shifts[r["fill_no"]] = r["shift_no"]
+    cache: dict[str, dict[str, Any]] = {}
+    for item in items:
+        shift_no = shifts.get(str(item.get("fill_no") or ""))
+        if not shift_no:
+            continue
+        if shift_no not in cache:
+            cache[shift_no] = hive_gate.seal_decision(shift_no)
+        d = cache[shift_no]
+        item["shift_no"] = shift_no
+        item["seal_allowed"] = d["allowed"]
+        item["seal_reason_code"] = d["reason_code"]
+        item["seal_reason_zh"] = d["reason_zh"]
+
+
+def sealable_screen_shifts() -> list[str]:
+    """激光册只读非退蜜色谱裁片集合（退蜜裁片键捺不进激光栏）。"""
+    from services import adulteration_svc
+
+    rejected = adulteration_svc.rejected_shift_set()
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT shift_no FROM adulteration_screen"
+        ).fetchall()
+    return sorted(r["shift_no"] for r in rows if r["shift_no"] not in rejected)
+
+
+def seal_item(item_id: int, actor: str) -> dict[str, Any]:
+    """压封签单轨写口：先见红（退蜜/未清/折射空白）才停，事务内复核。
+
+    BEGIN IMMEDIATE 取写锁，条件 UPDATE 兜底同窗并发，双印不可能落库。
+    """
+    from services.policy import can_seal_label, transition_note, validate_status
+
+    validate_status("label_seal", "已封存")
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM label_seal WHERE id=?", (item_id,)
+        ).fetchone()
+        if not row:
+            conn.rollback()
+            raise ValueError("记录不存在")
+        old = dict(row)
+        if old.get("status") == "已封存":
+            conn.rollback()
+            raise ValueError("已封存禁回改草稿标签")
+
+        fill = conn.execute(
+            "SELECT * FROM fill_batch WHERE fill_no=? ORDER BY id DESC LIMIT 1",
+            (old["fill_no"],),
+        ).fetchone()
+        adul = None
+        if fill:
+            adul = conn.execute(
+                "SELECT * FROM adulteration_screen WHERE shift_no=? ORDER BY id DESC LIMIT 1",
+                (fill["shift_no"],),
+            ).fetchone()
+        fill_status = fill["status"] if fill else None
+        adul_status = adul["status"] if adul else None
+
+        ok, msg = can_seal_label(fill_status, adul_status, old.get("status"))
+        if not ok:
+            conn.rollback()
+            raise ValueError(msg)
+
+        cur = conn.execute(
+            "UPDATE label_seal SET status='已封存', updated_at=? "
+            "WHERE id=? AND status != '已封存'",
+            (now_iso(), item_id),
+        )
+        if cur.rowcount != 1:
+            conn.rollback()
+            raise ValueError("封存写入冲突：同窗已先封，单轨只许一次")
+        conn.execute(
+            "INSERT INTO audit_log(table_name, row_id, action, detail, actor, created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                "label_seal",
+                item_id,
+                "seal",
+                transition_note("label_seal", str(old.get("status")), "已封存"),
+                actor or "system",
+                now_iso(),
+            ),
+        )
+        conn.commit()
+    item = get_item(item_id)
+    if not item:
+        raise ValueError("写入后读取失败")
+    return item
 
 
 def get_item(item_id: int) -> dict[str, Any] | None:
@@ -60,9 +166,14 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
         raise ValueError("状态不能为空")
     from services.policy import transition_note, validate_status
     validate_status("label_seal", status)
+    if status == "已封存":
+        # 封存只走单轨写口，旧状态口不得绕过退蜜色谱闸与并发锁
+        return seal_item(item_id, actor)
     old = get_item(item_id)
     if not old:
         raise ValueError("记录不存在")
+    if old.get("status") == "已封存":
+        raise ValueError("已封存禁回改草稿标签")
     with connect() as conn:
         conn.execute(
             "UPDATE label_seal SET status=?, updated_at=? WHERE id=?",

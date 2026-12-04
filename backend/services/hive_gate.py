@@ -3,7 +3,77 @@
 from __future__ import annotations
 from typing import Any
 from db import connect
+from services import adulteration_svc
+from services.policy import can_seal_label
 from services.wax_rules import readiness_from_snapshot
+
+
+def _row(conn, sql: str, args: tuple = ()) -> dict[str, Any] | None:
+    r = conn.execute(sql, args).fetchone()
+    return dict(r) if r else None
+
+
+def seal_decision(shift_no: str) -> dict[str, Any]:
+    """压封签前的色谱引用裁决：退蜜色谱／未清可疑／折射空白各立拒因。
+
+    只读拼装，不替代 label_svc 写口；写口须再以事务复核同一结论。
+    """
+    with connect() as conn:
+        fill = _row(
+            conn,
+            "SELECT * FROM fill_batch WHERE shift_no=? ORDER BY id DESC LIMIT 1",
+            (shift_no,),
+        )
+        label = None
+        if fill:
+            label = _row(
+                conn,
+                "SELECT * FROM label_seal WHERE fill_no=? ORDER BY id DESC LIMIT 1",
+                (fill["fill_no"],),
+            )
+        moisture = _row(
+            conn,
+            "SELECT * FROM moisture_refract WHERE shift_no=? ORDER BY id DESC LIMIT 1",
+            (shift_no,),
+        )
+        adul = _row(
+            conn,
+            "SELECT * FROM adulteration_screen WHERE shift_no=? ORDER BY id DESC LIMIT 1",
+            (shift_no,),
+        )
+
+    adul_status = str(adul.get("status") or "") if adul else None
+    moist_status = str(moisture.get("status") or "") if moisture else None
+    label_status = str(label.get("status") or "") if label else None
+    fill_status = str(fill.get("status") or "") if fill else None
+
+    decision: dict[str, Any] = {
+        "shift_no": shift_no,
+        "allowed": False,
+        "reason_code": "",
+        "reason_zh": "",
+        "fill": fill,
+        "label": label,
+        "moisture": moisture,
+        "adulteration": adul,
+    }
+
+    # 闸口专拦：退蜜色谱禁封标签，优先级最高，不与未清/空白混灯
+    if adul_status == "退蜜":
+        decision.update(reason_code="reject_adulteration", reason_zh="退蜜判定禁封标签")
+        return decision
+    # 折射空白：无已测水分记录，开筛前置，另立一灯
+    if moist_status != "已测":
+        decision.update(reason_code="refract_blank", reason_zh="水分折射空白禁封标签")
+        return decision
+    # 未清可疑开筛档：水分已测而色谱未清，另立一灯
+    if adul_status in (None, "未清", "可疑"):
+        decision.update(reason_code="screen_uncleared", reason_zh="掺假未清禁封标签")
+        return decision
+
+    ok, msg = can_seal_label(fill_status, adul_status, label_status)
+    decision.update(allowed=ok, reason_code="sealable" if ok else "seal_not_ready", reason_zh=msg)
+    return decision
 
 
 def snapshot(shift_no: str) -> dict[str, Any]:

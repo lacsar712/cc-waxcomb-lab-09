@@ -27,6 +27,7 @@ def create_app():
         config.add_route("api_me", "/api/me")
         config.add_route("api_policy", "/api/policy")
         config.add_route("api_snapshot", "/api/gate/snapshot")
+        config.add_route("api_seal_decision", "/api/gate/seal-decision")
         config.add_route("api_triage", "/api/gate/triage")
         config.add_route("api_board", "/api/gate/board")
         config.add_route("page_hives", "/hives.html")
@@ -58,6 +59,8 @@ def create_app():
         config.add_route("api_create_moistures", "/api/moistures")
         config.add_route("api_status_moistures", "/api/moistures/{item_id}/status")
         config.add_route("api_list_adulterations", "/api/adulterations")
+        config.add_route("api_rejected_adulterations", "/api/adulterations/rejected")
+        config.add_route("api_adulteration_by_shift", "/api/adulterations/by-shift")
         config.add_route("api_sum_adulterations", "/api/adulterations/summary")
         config.add_route("api_create_adulterations", "/api/adulterations")
         config.add_route("api_status_adulterations", "/api/adulterations/{item_id}/status")
@@ -68,6 +71,7 @@ def create_app():
         config.add_route("api_list_labels", "/api/labels")
         config.add_route("api_sum_labels", "/api/labels/summary")
         config.add_route("api_create_labels", "/api/labels")
+        config.add_route("api_seal_labels", "/api/labels/{item_id}/seal")
         config.add_route("api_status_labels", "/api/labels/{item_id}/status")
         config.add_static_view("static", path=str(FRONTEND), cache_max_age=3600)
         config.add_renderer("json", JSON(ensure_ascii=False))
@@ -110,6 +114,11 @@ def create_app():
             require_login(request)
             return hive_gate.snapshot(request.params.get("shift_no") or "")
         config.add_view(api_snapshot, route_name="api_snapshot", request_method="GET", renderer="json")
+
+        def api_seal_decision(request):
+            require_login(request)
+            return hive_gate.seal_decision(request.params.get("shift_no") or "")
+        config.add_view(api_seal_decision, route_name="api_seal_decision", request_method="GET", renderer="json")
 
         def api_triage(request):
             require_login(request)
@@ -312,6 +321,18 @@ def create_app():
             return {"items": svc.list_items()}
         config.add_view(_list_adulterations, route_name="api_list_adulterations", request_method="GET", renderer="json")
 
+        def _rejected_adulterations(request):
+            require_login(request)
+            from services import adulteration_svc as svc
+            return {"items": svc.list_rejected()}
+        config.add_view(_rejected_adulterations, route_name="api_rejected_adulterations", request_method="GET", renderer="json")
+
+        def _adulteration_by_shift(request):
+            require_login(request)
+            from services import adulteration_svc as svc
+            return {"item": svc.get_by_shift(request.params.get("shift_no") or "")}
+        config.add_view(_adulteration_by_shift, route_name="api_adulteration_by_shift", request_method="GET", renderer="json")
+
         def _sum_adulterations(request):
             require_login(request)
             from services import adulteration_svc as svc
@@ -416,6 +437,18 @@ def create_app():
                 return {"error": str(e)}
             return {"item": item}
         config.add_view(_status_labels, route_name="api_status_labels", request_method="POST", renderer="json")
+
+        def _seal_labels(request):
+            u = require_write(request)
+            from services import label_svc as svc
+            item_id = int(request.matchdict["item_id"])
+            try:
+                item = svc.seal_item(item_id, u["username"])
+            except ValueError as e:
+                request.response.status = 400
+                return {"error": str(e)}
+            return {"item": item}
+        config.add_view(_seal_labels, route_name="api_seal_labels", request_method="POST", renderer="json")
 
 
         def _page_hives(request):
